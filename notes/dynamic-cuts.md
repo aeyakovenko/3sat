@@ -53,10 +53,25 @@ rectangles, the matching objectives, and the tree recurrence using integer
 arithmetic and the Python standard library. The dual certificate was found by
 linear programming; reproducing these checks needs no solver.
 [TimeCutPacking.lean](../lean/TimeCutPacking.lean) checks the certificate domains,
-congestion, dual coverage, and objectives by kernel reduction. The finite-sum
-argument above and the tree recurrence are not formalized there. This settles
-the finite optimization at N=18; it does not improve the asymptotic ceiling or
-give a time lower bound for SAT. (Contributed by TheTradoor in PR #1.)
+congestion, dual coverage, and objectives by kernel reduction. Its
+`packing_bound` theorem also formalizes the finite-sum argument for any list of
+valid adjacent rectangles with natural weights and pair loads at most `scale`:
+
+    3 * score cuts ≤ 107 * scale.
+
+For any positive common denominator `scale`, this bounds the corresponding
+rational packing by 107/3. The denominator need not be three, rectangles may
+have unequal side lengths, and repeated rectangles contribute their combined
+weight to each pair load. The stored feasible packing attains equality at
+`scale = 3`, as checked by `packing_attains`. No LP solver or additional Lean
+library is required. Run `lean -DwarningAsError=true lean/TimeCutPacking.lean`
+from the repository root with the pinned Lean 4.19.0 toolchain.
+
+The theorem uses natural weights with a common denominator; it does not define
+real-valued packings. The tree recurrence remains checked by Python, not by
+this Lean theorem. The result concerns the finite optimization at N=18; it
+does not improve the asymptotic ceiling or give a time lower bound for SAT.
+(Original certificates contributed by TheTradoor in PR #1.)
 
 **Test on an actual computation.** With fair independent bits xₜ, output the XOR of xₜ₋ᵈ over power-of-two delays d with t−d≥1. For *every* boundary with adjacent lengths l,r, put h=min(l,r) and let d be the largest power of two at most h. Restrict to the last d left inputs and first d right outputs. The dependency matrix has ones on the diagonal at delay d. Below the diagonal the delays lie strictly between d and 2d, so all entries there vanish. Even after fixing all other inputs the entropy of these d outputs is d≥h/2. At every equal dyadic cut the maximum h is attained. Power-of-two kernels and information transfer are classical in online convolution. [Clifford and Jalsenius](https://arxiv.org/abs/1101.0768)
 
