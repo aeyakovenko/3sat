@@ -185,7 +185,8 @@ def verify_single_core_channel_bijection(p: int, core_prog, init_regs_p, init_ba
     """
     `INV-45A` Universal `forall p in [P]` Branch Verifier (`O(T_word / P)` work — `8.0x` lower!):
       - Touches ONLY core `p`'s private bank `init_bank_p` and `ledger`!
-      - Enforces strict causal monotonicity `t_send < t_recv` AND exact per-core SEND/RECV bijection!
+      - Checks causal timestamps, FIFO order per channel, and exact SEND/RECV accounting.
+      - The quoted local step count excludes projecting/sorting the full ledger.
     """
     bank_sz = len(init_bank_p)
     m_out = sorted([m for m in ledger if m[0] == p], key=lambda m: (m[2], m[3], m[1]))
@@ -200,6 +201,7 @@ def verify_single_core_channel_bijection(p: int, core_prog, init_regs_p, init_ba
     bank = list(init_bank_p)
     out_idx = 0
     in_idx = 0
+    last_send_by_src = {}
 
     for t, (kind, param, rd, rs1, rs2, imm) in enumerate(core_prog):
         a, bval = regs[rs1], regs[rs2]
@@ -216,9 +218,14 @@ def verify_single_core_channel_bijection(p: int, core_prog, init_regs_p, init_ba
             src = param
             if in_idx >= len(m_in):
                 return False  # Caught missing receive!
-            src_m, dst_m, _t_s_m, t_r_m, pay_m = m_in[in_idx]
+            src_m, dst_m, t_s_m, t_r_m, pay_m = m_in[in_idx]
             if (src_m, dst_m, t_r_m) != (src, p, t):
                 return False  # Caught wrong sender or timestamp!
+            # The reference simulator pops the oldest send on each (src, p) FIFO.
+            # The recv loop is in receive order, so each source must advance.
+            if src in last_send_by_src and t_s_m <= last_send_by_src[src]:
+                return False
+            last_send_by_src[src] = t_s_m
             regs[rd] = pay_m
             in_idx += 1
         elif kind == "STORE_FIXED":
@@ -305,7 +312,7 @@ def audit_1_multicore_interconnect_lb():
 
         print(
             f"  [1a] P=8 cores, S_written=64/64, M_store=80, C_inter={C_inter:2d}: 20/20 BIT-EXACT! "
-            f"branch_work=8.0x lower (20 vs 160), wit={wit_words:2d}/{T_word} words ({T_word/wit_words:5.2f}x smaller!)"
+            f"local_steps=8.0x lower (20 vs 160), wit={wit_words:2d}/{T_word} words ({T_word/wit_words:5.2f}x smaller!)"
         )
 
     assert honest_ok == 60 and forgeries_caught == forgeries_total == 300
@@ -333,7 +340,46 @@ def audit_2_self_attack_bisection_wall():
     print("      -> EXACT OBSTRUCTION ISOLATED: `All-to-All Interconnect Bisection Wall` (C_inter = Theta(T_word))!")
 
 
+def audit_fifo_pairing():
+    """A causal, bijective swap must not change the receiver's final register."""
+    idle = ("MUL", 0, 7, 7, 7, 0)
+    progs = [
+        [("SEND", 1, 0, 0, 0, 11), ("SEND", 1, 0, 0, 0, 22), idle, idle],
+        [idle, idle, ("RECV", 0, 0, 0, 0, 0), ("RECV", 0, 0, 0, 0, 0)],
+    ]
+    regs = [[0] * 8 for _ in progs]
+    banks = [[0] * 4 for _ in progs]
+    honest, _, ledger, _ = run_multicore_full(progs, regs, banks)
+    assert ledger == [(0, 1, 0, 2, 11), (0, 1, 1, 3, 22)]
+    assert honest[1][0] == 22
+    assert verify_all_cores(progs, regs, banks, honest, ledger)
+
+    swapped = [(0, 1, 1, 2, 22), (0, 1, 0, 3, 11)]
+    assert all(t_send < t_recv for _, _, t_send, t_recv, _ in swapped)
+    assert sorted((src, dst, t_send, val) for src, dst, t_send, _, val in swapped) == sorted(
+        (src, dst, t_send, val) for src, dst, t_send, _, val in ledger
+    )
+    wrong = [honest[0], (11,) + honest[1][1:]]
+    assert not verify_all_cores(progs, regs, banks, wrong, swapped)
+
+    # Different channels are independent: receive a later send from core 0
+    # before an earlier send from core 1, without violating either FIFO.
+    progs = [
+        [idle, ("SEND", 2, 0, 0, 0, 11), idle, idle],
+        [("SEND", 2, 0, 0, 0, 22), idle, idle, idle],
+        [idle, idle, ("RECV", 0, 0, 0, 0, 0), ("RECV", 1, 0, 0, 0, 0)],
+    ]
+    regs = [[0] * 8 for _ in progs]
+    banks = [[0] * 4 for _ in progs]
+    honest, _, ledger, _ = run_multicore_full(progs, regs, banks)
+    assert [row[2] for row in ledger] == [1, 0]
+    assert honest[2][0] == 22
+    assert verify_all_cores(progs, regs, banks, honest, ledger)
+    print("FIFO pairing regression: honest same-channel and interleaved-channel traces accepted; causal swap rejected.")
+
+
 def main():
+    audit_fifo_pairing()
     audit_1_multicore_interconnect_lb()
     audit_2_self_attack_bisection_wall()
     print("\nALL 100% WALL A CYCLE #142 (`INV-45` / `Chain 212`) AUDITS PASSED CLEANLY!")
