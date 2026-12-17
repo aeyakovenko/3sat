@@ -1,5 +1,7 @@
 # 100% Wall A Cycle #149 (`INV-52` / `Chain 221` — `P²`-Segment Shift-Cut + `J_long` Long-Range-Jump Compressor: Unconditional Random-Access Jump Lower Bound `J_long = Ω(n / log^{7.15484525} n)`!)
 
+For a Lean proof of the one-head replay contract and the snapshot RAM budget under an explicit block cap, see [Checking a compact execution witness](inv52-compact-replay.md).
+
 ## 1. Executive Summary
 Cycle #149 bridges classical `1`-head spatial stride locality directly into **unrestricted `S = Θ(n)` FULL-`INT_MUL+ROTR` Word RAMs**, proving unconditionally that a single-cursor strided RAM CANNOT solve `3-SAT` in `O(n)` time without `Ω(n / log^{7.15484525} n)` true non-local random-access jumps!
 
