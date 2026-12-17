@@ -39,6 +39,14 @@ All names below are under `INV52`.
 - `Schedule.cut_link` checks the physical snapshot at a due boundary. The logical chain state also tracks the local ordinal and remaining cut list. Those are verifier bookkeeping.
 - `Schedule.block_iff` combines scheduling with the partition theorem.
 
+## Snapshot memory budget
+
+Write T for program length and K for the number of internal snapshots across all segments. Each effect belongs to exactly one segment (`Budget.total_jobs`). Charging cap effects per internal cut gives K · cap ≤ T (`Budget.snapshot_budget`).
+
+With P > 0, S/L = P² and T ≤ P · cap, `Budget.memory_budget` gives K ≤ P and K · L ≤ S/P. This counts only the local RAM words in snapshots. Control fields, ledger entries and the terminal record cost extra.
+
+Choose a positive cap at least ceil(T/P). Rounding down can break the bound. With S = 9, L = 1, P = 3 and five effects in one segment, cap = 1 needs four cuts. The RAM component then costs four words, exceeding S/P = 3. With cap = 2 it costs two.
+
 ## Scope
 
 The cap bounds active effects per block. Routing, return linkage, storage and witness access have separate costs. Crossings can be linear in program length. The formal model uses classical reasoning, and its equivalence does not certify the Python implementation, a time bound for a branch, or a 3-SAT lower bound.

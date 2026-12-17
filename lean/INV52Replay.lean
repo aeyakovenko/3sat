@@ -10,6 +10,7 @@ Sections in dependency order:
   GlobalRAM  64-bit effects, one head and shifted cyclic memory
   Compact    sparse control ledger and segment-local snapshots
   Schedule   one queue per segment and bounded blocks of active effects
+  Budget     total cuts and the RAM component of their storage
 
 The snapshot includes control as well as local memory. The cap bounds
 effects per block. It does not pay for routing or witness access.
@@ -1372,5 +1373,94 @@ theorem exact_blocks (cap : Nat) (init : Ctrl S R) (prog : List (Op R))
   (block_iff a cap init prog m final w).trans (exact_witness a cap init prog m final w)
 end
 end Schedule
+
+/- Aggregate accounting for the local memory portion of the witness. -/
+namespace Budget
+open SubSlabs GlobalRAM Compact Schedule
+variable {S L R : Nat}
+
+noncomputable def total {n : Nat} (f : Fin n → Nat) : Nat :=
+  Fin.foldr n (fun i acc => f i + acc) 0
+
+private theorem unroll {n : Nat} (f : Fin (n+1) → Nat) :
+    total f = f 0 + total (fun i : Fin n => f i.succ) := by
+  unfold total
+  rw [Fin.foldr_succ]
+
+private theorem add_one {n : Nat} (u : Fin n) (f g : Fin n → Nat)
+    (step : ∀ i, f i = (if u = i then 1 else 0) + g i) :
+    total f = 1 + total g := by
+  induction n with
+  | zero => exact Fin.elim0 u
+  | succ n ih =>
+    rw [unroll f, unroll g]
+    cases u using Fin.cases with
+    | zero =>
+      have eq : (fun i : Fin n => f i.succ) = (fun i => g i.succ) := by
+        funext i
+        simpa [Ne.symm (Fin.succ_ne_zero i)] using step i.succ
+      rw [eq,step 0,if_pos rfl,Nat.add_assoc]
+    | succ u =>
+      have eq := ih u (fun i => f i.succ) (fun i => g i.succ)
+        (fun i => by simpa only [Fin.succ_inj] using step i.succ)
+      rw [eq,step 0,if_neg (Fin.succ_ne_zero u)]
+      omega
+
+private theorem aggregate {n : Nat} (f g : Fin n → Nat) (cap : Nat)
+    (bound : ∀ i, f i * cap ≤ g i) : total f * cap ≤ total g := by
+  induction n with
+  | zero => simp [total,Fin.foldr_zero]
+  | succ n ih =>
+    rw [unroll f, unroll g, Nat.add_mul]
+    exact Nat.add_le_add (bound 0) (ih _ _ (fun i => bound i.succ))
+
+theorem total_jobs (a : Layout S L) (c : Control S R) (rows : List (Row S R)) :
+    total (fun u => (jobs a u c rows).length) = rows.length := by
+  induction rows generalizing c with
+  | nil =>
+    suffices ∀ n, total (fun _ : Fin n => 0) = 0 from this _
+    intro n
+    induction n with
+    | zero => rfl
+    | succ n ih => rw [unroll,Nat.zero_add]; exact ih
+  | cons hd tail ih =>
+    obtain ⟨op,d⟩ := hd
+    rw [add_one (a.owner c.head) _ _ (fun u => jobs_cons a u c d op tail),ih d]
+    simp [Nat.add_comm]
+
+noncomputable def count (w : CompactWitness S L R) :=
+  total (fun u => (w.cuts u).length)
+
+/-- Every internal snapshot charges a disjoint group of cap active effects. -/
+theorem snapshot_budget (a : Layout S L) (cap : Nat) (init : Control S R)
+    (prog : List (Op R)) (m final : RAM S) (w : CompactWitness S L R)
+    (ok : BlockChecked a cap init prog m final w) : count w * cap ≤ prog.length := by
+  obtain ⟨rows,pin,_,pr,_⟩ :=
+    soundness a cap init prog m final w ((block_iff a cap init prog m final w).mp ok)
+  let c := move init prog.head?
+  have len : rows.length = prog.length := by rw [← pin]; simp [code]
+  refine Nat.le_trans (aggregate (fun u => (w.cuts u).length)
+    (fun u => (jobs a u c rows).length) cap ?_) ?_
+  · intro u
+    dsimp only
+    rw [Compact.cut_count a cap c m rows w pr u]
+    exact Nat.le_trans (Nat.div_mul_le_self _ _) (Nat.sub_le _ _)
+  · exact Nat.le_of_eq ((total_jobs a c rows).trans len)
+
+/-- With P² equal banks and T ≤ P * cap, charge only the L memory words
+    in each snapshot. Control, ledger and terminal fields are additional. -/
+theorem memory_budget (a : Layout S L) (cap P : Nat) (init : Control S R)
+    (prog : List (Op R)) (m final : RAM S) (w : CompactWitness S L R)
+    (ok : BlockChecked a cap init prog m final w)
+    (banks : S / L = P * P) (pos : 0 < P) (fitsTime : prog.length ≤ P * cap) :
+    count w ≤ P ∧ count w * L ≤ S / P := by
+  have le := Nat.le_of_mul_le_mul_right
+    (Nat.le_trans (snapshot_budget a cap init prog m final w ok) fitsTime)
+    ((block_iff a cap init prog m final w).mp ok).1
+  refine ⟨le,(Nat.le_div_iff_mul_le pos).mpr ?_⟩
+  rw [Nat.mul_right_comm]
+  exact Nat.le_trans (Nat.mul_le_mul_right L (Nat.mul_le_mul_right P le))
+    (by rw [← banks,Nat.div_mul_cancel a.tiles]; exact Nat.le_refl _)
+end Budget
 
 end INV52
