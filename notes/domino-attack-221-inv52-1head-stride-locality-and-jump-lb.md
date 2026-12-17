@@ -21,16 +21,22 @@ Cycle #149 bridges classical `1`-head spatial stride locality directly into **un
 
 ---
 
-## 2. Live Prototype Verification
-Executed [`audits/domino_chain221_inv52_1head_stride_locality_and_jump_lb.py`](../audits/domino_chain221_inv52_1head_stride_locality_and_jump_lb.py) (`exit code 0`):
+## 2. Fixed-trace prototype
 
-| Configuration (`T=256, S=256, M_seg=16, L_seg=16, M_store=128`) | Exact Result |
-|---|---|
-| `J_long = 2` | `20/20` bit-exact, `avg_cross = 13.3`, `avg_wit = 40.0/256` (**`6.39×` smaller**, `work ≤ 4×` lower!) |
-| `J_long = 6` | `20/20` bit-exact, `avg_cross = 16.6`, `avg_wit = 50.6/256` (**`5.06×` smaller**, `work ≤ 4×` lower!) |
-| `J_long = 12` | `20/20` bit-exact, `avg_cross = 22.9`, `avg_wit = 68.5/256` (**`3.73×` smaller**, `work ≤ 4×` lower!) |
-| **4-Vector Forgery Suite** | Omitted crossing, bad reg, wrong target seg, bad output → **`240/240 (100.0%)` caught!** |
-| **`INV-52B` `J_long` Sweep** | `16.4% → 89.1%` compressed vs `126.6%` saturated (`Dense Random-Access Jump Wall`!) |
+The [audit](../audits/domino_chain221_inv52_1head_stride_locality_and_jump_lb.py) starts the physical head at zero. Only the segment boundaries move. With eight cells containing their own indices, two consecutive loads return 2 for both shifts of a length-two partition. Shift 0 crosses once and shift 1 never crosses. The first ledger entry records the address after the first movement and the registers before the instruction effect. This entry is determined by the input and excluded from the crossing count. Ties go to the smallest offset.
+
+The table uses 20 programs per row with 256 steps, 256 words, 16 segments and 128 store instructions. The jump budget counts every jump instruction, including short moves.
+
+| Jump instructions | Mean crossings | Mean model words | Distinct cells written | Peak unsplit steps | Trials over 64 |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 12.75 | 38.25 | 91–128 | 61 | 0 |
+| 6 | 15.50 | 46.50 | 89–123 | 53 | 0 |
+| 12 | 20.55 | 64.85 | 87–118 | 73 | 4 |
+
+All 60 selected ledgers pass and all 240 mutations fail. The verifier replays whole segments. The size model charges three words per crossing and 16 per internal cut. A segment with t positive steps needs floor((t−1)/64) internal cuts under this model. Verifying separate chunks and their snapshots remains open. The table gives no measured speedup. The separate jump sweep assumes 12 base crossings.
+
+[StrideCut.choose](../lean/StrideCut.lean) proves the finite shift bound for clockwise unit steps on cyclic memory when the segment length divides the memory size. For a fixed list of N unit steps and at most J other crossings per shift, some shift has at most ⌊N/L⌋ + J crossings. Each unit step can cross only at its arrival residue modulo L. The [independent check](../audits/inv52_fixed_trace_check.py) compares the 960 shifted ledgers to unpartitioned execution and tests 620 small cases. The Lean result leaves the Python correspondence and the asymptotic RAM claim outside its scope.
+
 
 ---
 

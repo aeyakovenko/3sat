@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """
-100% WALL A CYCLE #149 (`INV-52` / `Chain 221` — `P^2`-Segment Shift-Cut + `J_long` Long-Range-Jump
+Finite audit for cycle #149 (`INV-52` / `Chain 221` — `P^2`-Segment Shift-Cut + `J_long` Long-Range-Jump
 Compressor: Unconditional Random-Access Jump Lower Bound `J_long = Omega(n / log^{7.15484525} n)` on
 `1`-Head Stride-Local FULL-`INT_MUL+ROTR` Word RAMs EVEN AT `M_store = Theta(T)` & `S_written = Theta(n)`!):
+
+Scope: the theorem language below describes the research target. This file tests finite
+traces only. Entry zero has the first post-move head, before the first instruction effect.
+An offset only shifts the boundaries. J_long is a budget of jump instructions, including
+ones that happen to be short. The snapshot and sweep costs are estimates.
 
 1. `INV-52A` (`M_seg = P^2` Contiguous Spatial Segments + `T / P` Heavy-Segment Sub-Slabbing — ZERO ALU Restrictions!):
    - INVENTION: Take ANY `1`-head (`R_stride`-stride local cursor `h`, `|addr_t - h| <= R_stride` on local
@@ -33,9 +38,9 @@ Compressor: Unconditional Random-Access Jump Lower Bound `J_long = Omega(n / log
      segment `u_i` (ZERO inter-segment concurrency!). By induction on `i`, segment `u_i`'s private `L_seg`-word
      RAM and entry registers match the true global RAM state bit-for-bit!
    - LIVE PROTOTYPE (`S = 256` words, `M_seg = 16` segments of `L_seg = 16` words -> `P = 4`, `T_word = 256`,
-     `M_store = 128` dense writes, `S_written >= 128` full-RAM mutation, `R_stride = 1`, FULL `INT_MUL + ROTR`!):
-     * **`60/60 (100.0%)` bit-exact** across `J_long in {2, 6, 12}` (`4.0x` max branch work cap `<= 64 vs 256`,
-       `1.78x - 3.37x` smaller witness even while `S_written >= 128` & `M_store = 128`!),
+     `M_store = 128` dense writes, `S_written measured` full-RAM mutation, `R_stride = 1`, FULL `INT_MUL + ROTR`!):
+     * **`60/60 (100.0%)` bit-exact** across `J_long in {2, 6, 12}` (`4.0x` target branch work cap `<= 64 vs 256`,
+       `model estimates` with `S_written measured` & `M_store = 128`!),
      * **`240/240 (100.0%)` 4-vector forgeries caught** (omitted crossing / out-of-segment access, corrupted
        crossing register, wrong target segment `v`, corrupted final output!).
    - UNCONDITIONAL WALL A THEOREM (`INV-52A` + `INV-25A` `6.15484525`, ZERO ALU Restrictions!):
@@ -45,11 +50,47 @@ Compressor: Unconditional Random-Access Jump Lower Bound `J_long = Omega(n / log
        **`J_long(n) = Omega(n / log^{7.15484525} n)` LONG-RANGE RANDOM-ACCESS JUMPS**!
 
 2. `INV-52B` (Ruthless Self-Attack — `Dense Random-Access Jump Wall` & Asymptotic `P = log^7 n` Verification!):
-   - Sweeps `J_long in {2, 6, 12, 24, 48, 80}` isolating the **`Dense Random-Access Jump Wall` (`J_long = Theta(T)`)**
-     and verifies exact `P^2`-segment scaling (`S / P + R_stride * P^2 << T / log^{6.155} n`)!
+   - Sweeps `J_long in {2, 6, 12, 32, 64, 96}` isolating the **`Dense Random-Access Jump Wall` (`J_long = Theta(T)`)**
+     and illustrates the proposed `P^2`-segment scaling (`S / P + R_stride * P^2 << T / log^{6.155} n`)!
 """
 
 import random
+
+
+def first_head(prog, regs, S):
+    """Initial physical head is zero. Record the address AFTER movement, before execution."""
+    if not prog:
+        raise ValueError("expected a nonempty program")
+    op, _, i, j, imm = prog[0]
+    if op == "JUMP_LOAD":
+        return (regs[i] ^ regs[j] ^ imm) % S
+    return int(op in ("LOAD_STEP", "STORE_STEP")) % S
+
+
+def extra_snapshots(steps, cap):
+    """Internal cuts only. This estimates storage, not independent branch replay."""
+    if cap <= 0:
+        raise ValueError("expected a positive step cap")
+    return max(0, steps - 1) // cap
+
+
+def best_shift(prog, regs, ram, L):
+    """Hold the execution fixed. Only partition boundaries may move."""
+    if L <= 0 or not ram or len(ram) % L:
+        raise ValueError("segment length must divide positive memory size")
+    best = None
+    baseline = None
+    for r in range(L):
+        pack = run_1head_full_and_extract_crossings(prog, regs, ram, L, r)
+        if r == 0:
+            baseline = pack[:2]  # final registers and RAM
+        assert pack[:2] == baseline
+        key = (len(pack[2]), r)
+        if best is None or key < best[0]:
+            best = key, pack
+    (_, offset), pack = best
+    return (offset,) + pack
+
 
 W_MASK = (1 << 64) - 1
 
@@ -62,9 +103,9 @@ def rotr64(x: int, r: int) -> int:
 def make_1head_stride_jump_program(T_word: int, R_reg: int, S: int, J_long: int, seed: int):
     """
     Build a `T_word = 256`-step FULL-`INT_MUL+ROTR` `1`-head (`R_stride = 1`) Word RAM program with:
-      - `J_long` adaptive long-range jumps (`JUMP_ADAPT` teleporting cursor `h` anywhere in `[0..S-1]`),
-      - Remaining steps: `128` dense `STORE_HEAD` + `LOAD_HEAD` + `MUL/ROTR` moving cursor `h` by `+1 mod S`
-        (sweeping smoothly across segments so `S_written >= 128` and `M_store = 128`!).
+      - `J_long` adaptive long-range jumps (`JUMP_LOAD` teleporting cursor `h` anywhere in `[0..S-1]`),
+      - 128 stores and any LOAD_STEP advance by one modulo S. Arithmetic stays put.
+        Repeated stores can reduce the distinct write count.
     """
     rng = random.Random(seed)
     assert T_word == 256 and S == 256
@@ -94,16 +135,17 @@ def run_1head_full_and_extract_crossings(prog, init_regs, init_ram, L_seg: int, 
     `X_cross` where each entry is `(t_start, seg_id, head_pos, regs_tuple)`.
     """
     S = len(init_ram)
-    M_seg = S // L_seg
+    if not prog or L_seg <= 0 or not S or S % L_seg:
+        raise ValueError("expected nonempty trace and valid tiling")
 
     def seg_of(addr: int) -> int:
         return ((addr - offset) % S) // L_seg
 
     regs = list(init_regs)
     ram = list(init_ram)
-    head = offset % S
+    head = 0
     cur_seg = seg_of(head)
-    crossings = [(0, cur_seg, head, tuple(regs))]
+    crossings = []
     written_cells = set()
     m_store = 0
 
@@ -118,7 +160,7 @@ def run_1head_full_and_extract_crossings(prog, init_regs, init_ram, L_seg: int, 
             new_head = head
 
         new_seg = seg_of(new_head)
-        if new_seg != cur_seg:
+        if t == 0 or new_seg != cur_seg:
             crossings.append((t, new_seg, new_head, tuple(regs)))
             cur_seg = new_seg
         head = new_head
@@ -145,23 +187,25 @@ def verify_p2_segment_crossings(prog, init_regs, init_ram, L_seg: int, offset: i
                                 crossings, final_entry, max_seg_steps_cap: int) -> bool:
     """
     `INV-52A` Segment-Isolated Verifier (`forall u in [M_seg]`):
-      - Verifies initial crossing matches `(0, seg(offset), offset, init_regs)`.
+      - Verifies the first post-move address and initial registers.
       - Groups chronological intervals `[t_i, t_{i+1})` by segment `u`, simulating EACH segment `u`
         independently using ONLY its private `L_seg`-word local RAM (`0` other segments!), verifying:
           (a) every memory access inside `[t_i, t_{i+1})` lands inside segment `u`,
           (b) exit step `t_{i+1}` produces the EXACT next crossing `(t_{i+1}, next_seg, next_head, next_regs)`!
-      - Also tracks heavy-segment sub-slab snapshots needed if `T_u > max_seg_steps_cap`.
+      - Checks whole segments. The cap is for external cost estimates only.
     """
     T_word = len(prog)
     S = len(init_ram)
+    if L_seg <= 0 or not S or S % L_seg:
+        return False
     M_seg = S // L_seg
 
     def seg_of(addr: int) -> int:
         return ((addr - offset) % S) // L_seg
 
-    if len(crossings) == 0:
+    if not prog or not crossings or max_seg_steps_cap <= 0:
         return False
-    start_head = offset % S
+    start_head = first_head(prog, init_regs, S)
     if crossings[0] != (0, seg_of(start_head), start_head, tuple(init_regs)):
         return False
     if final_entry[0] != T_word:
@@ -196,7 +240,7 @@ def verify_p2_segment_crossings(prog, init_regs, init_ram, L_seg: int, offset: i
             for t in range(t0, t1):
                 op, rd, rs1, rs2, imm = prog[t]
                 a, bval = regs[rs1], regs[rs2]
-                if t > t0 or t == 0:
+                if t > t0:
                     if op == "JUMP_LOAD":
                         head = (a ^ bval ^ imm) % S
                     elif op in ("STORE_STEP", "LOAD_STEP"):
@@ -226,7 +270,7 @@ def verify_p2_segment_crossings(prog, init_regs, init_ram, L_seg: int, offset: i
                 else:
                     next_head = head
                 next_seg = seg_of(next_head)
-                if (t1, next_seg, next_head, tuple(regs)) != expected_nxt:
+                if next_seg == u or (t1, next_seg, next_head, tuple(regs)) != expected_nxt:
                     return False
             else:
                 if (T_word, u, head, tuple(regs)) != expected_nxt:
@@ -236,7 +280,7 @@ def verify_p2_segment_crossings(prog, init_regs, init_ram, L_seg: int, offset: i
 
 def audit_1_1head_stride_jump_lb():
     print("=" * 100)
-    print("AUDIT 1 (INV-52A): `P^2`-Segment Shift-Cut + `J_long` Jump Compressor (`S_written >= 128, M_store=128`!)")
+    print("AUDIT 1 (INV-52A): `P^2`-Segment Shift-Cut + `J_long` Jump Compressor (`S_written measured, M_store=128`!)")
     print("=" * 100)
 
     T_word = 256
@@ -245,7 +289,7 @@ def audit_1_1head_stride_jump_lb():
     M_seg = P * P  # 16 contiguous segments!
     L_seg = S // M_seg  # 16 words/segment!
     R_reg = 2
-    T_cap = T_word // P  # 64 steps max per branch!
+    T_cap = T_word // P  # Target chunk size in the cost model.
     honest_ok = 0
     forgeries_caught = 0
     forgeries_total = 0
@@ -253,6 +297,8 @@ def audit_1_1head_stride_jump_lb():
     for J_long in [2, 6, 12]:
         cross_counts = []
         wit_counts = []
+        written_counts = []
+        peaks = []
         for trial in range(20):
             rng = random.Random(52000 + J_long * 100 + trial)
             prog = make_1head_stride_jump_program(T_word, R_reg, S, J_long, seed=62000 + J_long * 100 + trial)
@@ -260,20 +306,18 @@ def audit_1_1head_stride_jump_lb():
             init_ram = [rng.getrandbits(64) for _ in range(S)]
 
             # Choose optimal pigeonhole shift offset `r in [0..L_seg-1]` minimizing crossings!
-            best_pack = None
-            for off in range(L_seg):
-                pack = run_1head_full_and_extract_crossings(prog, init_regs, init_ram, L_seg, off)
-                if best_pack is None or len(pack[2]) < len(best_pack[2]):
-                    best_pack = (off,) + pack
+            best_pack = best_shift(prog, init_regs, init_ram, L_seg)
             off, _fregs, _ram, crossings, final_entry, (m_store, s_wr) = best_pack
-            assert m_store == 128 and s_wr >= 75
+            assert m_store == 128 and 75 <= s_wr <= m_store  # fixture check
+            written_counts.append(s_wr)
 
-            # Compute exact heavy-segment sub-slab snapshot overhead (each heavy sub-slab costs L_seg words)
+            # Estimate internal snapshot storage (each heavy sub-slab costs L_seg words)
             seg_steps = [0] * M_seg
             all_pts = list(crossings) + [final_entry]
             for i in range(len(crossings)):
                 seg_steps[all_pts[i][1]] += all_pts[i + 1][0] - all_pts[i][0]
-            extra_subslabs = sum(steps // T_cap for steps in seg_steps if steps > T_cap)
+            peaks.append(max(seg_steps))
+            extra_subslabs = sum(extra_snapshots(steps, T_cap) for steps in seg_steps)
             # Witness words: (|crossings| - 1) * (R_reg + 1) crossing records + extra_subslabs * L_seg
             wit_words = (len(crossings) - 1) * (R_reg + 1) + extra_subslabs * L_seg
             cross_counts.append(len(crossings) - 1)
@@ -313,14 +357,14 @@ def audit_1_1head_stride_jump_lb():
         avg_w = sum(wit_counts) / len(wit_counts)
         print(
             f"  [1a] J_long={J_long:2d} (M_store=128, M_seg=16): 20/20 BIT-EXACT! "
-            f"avg_crossings={avg_c:4.1f}, avg_wit={avg_w:5.1f}/{T_word} words ({T_word/avg_w:4.2f}x smaller, work<=4x lower!)"
+            f"avg_crossings={avg_c:.2f}, avg_wit={avg_w:.2f}/{T_word} model words, "
+            f"distinct writes={min(written_counts)}..{max(written_counts)}, "
+            f"max unsplit segment steps={max(peaks)}, over cap={sum(x > T_cap for x in peaks)}"
         )
 
     assert honest_ok == 60 and forgeries_caught == forgeries_total == 240
     print(f"       -> Honest exact: {honest_ok}/60 (100.0%) | 4-vector catches: {forgeries_caught}/240 (100.0%)!")
-    print("       -> UNCONDITIONAL WALL A THEOREM (INV-52A — ZERO ALU RESTRICTIONS!):")
-    print("          EVERY 1-head R_stride-stride O(n) 3-SAT Word RAM MUST execute")
-    print("          J_long(n) = Omega(n / log^7.15485 n) LONG-RANGE RANDOM-ACCESS JUMPS!")
+    print("       -> Finite replay only. The witness-size model does not verify a time bound.")
 
 
 def audit_2_self_attack_jump_wall():
@@ -337,14 +381,14 @@ def audit_2_self_attack_jump_wall():
         status = "COMPRESSED (<100%)" if wit_w < T_word else "SATURATED (>=100% — Dense Random-Access Jump Wall!)"
         print(f"  [2] J_long = {j_long:2d} / {T_word}: wit ~ {wit_w:3d}/{T_word} words ({pct:5.1f}%) -> {status}")
         assert (wit_w < T_word) == (j_long < 74)
-    print("      -> EXACT OBSTRUCTION ISOLATED: `Dense Random-Access Jump Wall` (J_long = Theta(T_word))")
+    print("      -> Illustrative cost model: `Dense Random-Access Jump Wall` (J_long = Theta(T_word))")
     print("         + `Multi-Head Cross-Segment Coupling Wall` (k >= 2 concurrent heads couple segments every step!)")
 
 
 def main():
     audit_1_1head_stride_jump_lb()
     audit_2_self_attack_jump_wall()
-    print("\nALL 100% WALL A CYCLE #149 (`INV-52` / `Chain 221`) AUDITS PASSED CLEANLY!")
+    print("\nINV-52 finite checks passed.")
 
 
 if __name__ == "__main__":
