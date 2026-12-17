@@ -7,6 +7,7 @@ Cycle #149 bridges classical `1`-head spatial stride locality directly into **un
    - Consider ANY `1`-head `R_stride`-stride FULL-`INT_MUL+ROTR` Word RAM (`S = Θ(n)` RAM, `M_store = Θ(T)` dense writes, `S_written = Θ(n)` full-RAM mutation, `H_cross(B) = Θ(T)`!) executing at most `J_long` adaptive long-range random jumps (`|addr_t - h| > R_stride`).
    - **Protocol:**
      - Partition `[0..S-1]` into **`M_seg = P²` contiguous segments of length `L_seg = S / P²`** shifted by the optimal pigeonhole offset `r ∈ [0..L_seg - 1]` (guaranteeing total stride-local boundary crossings `≤ (T_word · R_stride) / L_seg = (T_word · R_stride · P²) / S`!).
+     - For a fixed cyclic trace, see [scoring all shifts and internal cuts](inv52-all-shifts.md) for an exact finite calculation in Lean.
      - **Witness (`∃`):**
        1. Chronological segment-crossing ledger `X_cross` recording `(t, seg_id, head_pos, Regs(t))` whenever the cursor moves between distinct segments (total `|X_cross| ≤ (T_word · R_stride · P²) / S + J_long`),
        2. Heavy-segment sub-slab snapshots: if segment `u`'s active steps `T_u > T_word / P`, chop ONLY segment `u` into sub-slabs of `≤ T_word / P` steps, snapshotting ONLY segment `u`'s tiny `L_seg = S / P²`-word local RAM (at most `P` total sub-slab snapshots across ALL `P²` segments ⇒ `≤ P · (S / P²) = S / P` words!).
