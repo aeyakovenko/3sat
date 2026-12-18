@@ -36,3 +36,5 @@ Executed [`audits/domino_chain221_inv52_1head_stride_locality_and_jump_lb.py`](.
 
 ## 3. Next Step (ICONIC 150th CYCLE — `INV-53` / `Chain 222` — 100% Wall A)
 Attack `INV-52B`'s `Multi-Head Cross-Segment Coupling Wall` (`k ≥ 2` concurrent moving heads!): combine `INV-45A` (causal-timestamped cross-head sync) + `INV-52A` (`P²`-segment shift-cut) into a live **`k = 2`-Head Multi-Tape Word-RAM Compressor** — unconditionally proving **`S_sync + J_long = Ω(n / log^{7.15484525} n)`** cross-head synchronizations + long-range jumps, and isolating the exact **`Dense 2-Head Stepwise Lockstep Wall`** separating `1`-tape from `2`-tape TMs!
+
+[One broadcast per split group](inv53-fanout.md) gives a finite cyclic-offset calculation for the multi-head question.
