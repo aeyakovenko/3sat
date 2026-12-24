@@ -23,6 +23,7 @@
 
 ## Active ICONIC Cycle #150 (`INV-53` / `Chain 222` — 100% Wall A!)
 - **`INV-53` (`Chain 222`):** `k`-Head Multi-Tape Word-RAM Synchronization Lower Bound (`S_sync + J_long = Ω(n / log^{7.15484525} n)`) piercing `INV-52B`'s `Multi-Head Coupling Wall` & pinning the exact `1`-tape vs `2`-tape sync threshold!
+- [Finite-capacity fanout](notes/inv53-capacity.md) studies a fixed-group packet cost and offsets separately from machine lower bounds.
 
 ## Key Links
 - Master Domino & Invention Map (`Chains 1–222`): [`notes/domino-chains-to-superlinear-3sat.md`](notes/domino-chains-to-superlinear-3sat.md)
